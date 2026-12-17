@@ -1,37 +1,35 @@
 """
-models.py — 협업형 목차 작성 멀티에이전트 Task 데이터 모델
+models.py — 7-노드 협업형 목차 작성 LangGraph Pydantic 모델 (Task, BusinessAnalysisResult)
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, Literal
 
 from pydantic import BaseModel, Field
 
-KST = timezone(timedelta(hours=9))
-
-AgentName = Literal[
-    "content_strategist",
-    "communicator",
-    "vector_search_agent",
-    "web_search_agent",
-]
-
 
 class Task(BaseModel):
-    agent: AgentName = Field(..., description="작업을 수행하는 에이전트 종류")
-    done: bool = Field(default=False, description="해당 작업의 완료 여부")
-    description: str = Field(..., description="작업에 대한 구체적 설명")
-    done_at: Optional[str] = Field(default=None, description="작업 완료 시각 (ISO 8601)")
-
-    def mark_done(self) -> "Task":
-        self.done = True
-        self.done_at = datetime.now(KST).isoformat()
-        return self
+    agent: Literal[
+        "content_strategist",
+        "communicator",
+        "web_search_agent",
+        "vector_search_agent",
+    ] = Field(
+        ...,
+        description=(
+            "작업을 수행할 에이전트 선택: "
+            "vector_search_agent(ChromaDB 벡터 저장소 우선 검색), "
+            "web_search_agent(벡터 DB 자료 부족 시 웹 보완 검색), "
+            "content_strategist(목차 초안 작성 및 피드백 반영 수정), "
+            "communicator(사용자 보고·중간 제안·최종 승인 및 저장)"
+        ),
+    )
+    done: bool = Field(default=False, description="작업 완료 여부")
+    description: str = Field(..., description="수행할 작업에 대한 구체적 지시 설명")
+    done_at: str = Field(default="", description="작업 완료 날짜와 시간 문자열 (YYYY-MM-DD HH:MM:SS)")
 
     def to_dict(self) -> Dict[str, Any]:
-        """Task를 JSON 파일에 저장할 때 사용하는 딕셔너리 변환 함수."""
         return {
             "agent": self.agent,
             "done": self.done,
@@ -40,6 +38,17 @@ class Task(BaseModel):
         }
 
 
+class BusinessAnalysisResult(BaseModel):
+    user_request: str = Field(
+        ...,
+        description="'- 목표: OOOO \\n 방법: OOOO' 형식으로 구체화된 현 시점의 사용자 요구사항",
+    )
+    ai_recommendation: str = Field(
+        ...,
+        description="AI 팀이 판단한 최적의 다음 단계 방향 및 사용자에게 제시할 추천안",
+    )
+
+
 if __name__ == "__main__":
-    sample = Task(agent="content_strategist", description="초안 목차 작성").mark_done()
-    print(sample.to_dict())
+    t = Task(agent="vector_search_agent", description="테스트 검색")
+    print(t.to_dict())

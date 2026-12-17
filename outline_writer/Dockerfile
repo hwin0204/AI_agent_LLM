@@ -5,7 +5,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY models.py utils.py tools.py outline_agent.py main.py ./
+COPY templates ./templates
+COPY models.py utils.py tools.py book_writer.py main.py ./
 
 ENV PORT=8080
 EXPOSE 8080

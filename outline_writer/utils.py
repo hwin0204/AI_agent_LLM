@@ -1,56 +1,79 @@
 """
-utils.py — 그래프 상태(JSON) 및 마크다운 목차(outline.md) 저장/조회 유틸리티
+utils.py — {current_path}/data/state.json 및 {current_path}/data/outline.md 저장/조회 유틸리티
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from models import Task
 
 
-def _serialize_item(obj: Any) -> Any:
-    if isinstance(obj, Task):
-        return obj.to_dict()
-    if hasattr(obj, "model_dump"):
-        return obj.model_dump()
-    if hasattr(obj, "type") and hasattr(obj, "content"):
-        return {"role": getattr(obj, "type", "message"), "content": getattr(obj, "content", "")}
-    if isinstance(obj, dict):
-        return {k: _serialize_item(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_serialize_item(v) for v in obj]
-    return obj
+def save_state(current_path: str, state: Dict[str, Any]) -> str:
+    """{current_path}/data/state.json에 현재 그래프 상태를 직렬화하여 UTF-8로 저장한다."""
+    data_dir = Path(current_path or ".") / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    state_file = data_dir / "state.json"
+
+    serialized_messages: List[List[str]] = []
+    for m in state.get("messages", []) or []:
+        if isinstance(m, (list, tuple)) and len(m) >= 2:
+            serialized_messages.append([str(m[0]), str(m[1])])
+        elif hasattr(m, "content"):
+            serialized_messages.append([m.__class__.__name__, str(m.content)])
+        else:
+            serialized_messages.append(["str", str(m)])
+
+    serialized_tasks = [
+        t.to_dict() if isinstance(t, Task) else dict(t)
+        for t in (state.get("task_history", []) or [])
+    ]
+
+    refs = state.get("references", {}) or {}
+    docs_meta = []
+    for d in refs.get("docs", []) or []:
+        if hasattr(d, "metadata"):
+            docs_meta.append(dict(d.metadata))
+        elif isinstance(d, dict):
+            docs_meta.append(dict(d.get("metadata", d)))
+
+    payload = {
+        "messages": serialized_messages,
+        "task_history": serialized_tasks,
+        "references": {
+            "queries": list(refs.get("queries", []) or []),
+            "docs": docs_meta,
+        },
+        "user_request": state.get("user_request", ""),
+        "ai_recommendation": state.get("ai_recommendation", ""),
+        "review_feedback": state.get("review_feedback", ""),
+        "supervisor_call_count": int(state.get("supervisor_call_count", 0)),
+        "is_approved": bool(state.get("is_approved", False)),
+    }
+
+    state_file.write_text(json.dumps(payload, ensure_ascii=False, indent=4), encoding="utf-8")
+    return str(state_file)
 
 
-def save_state(state: Dict[str, Any], file_path: str = "./outputs/state.json") -> str:
-    """현재 그래프 state를 직렬화 가능한 JSON 파일로 저장한다."""
-    path = Path(file_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    serialized = _serialize_item(state)
-    path.write_text(json.dumps(serialized, ensure_ascii=False, indent=2), encoding="utf-8")
-    return str(path)
-
-
-def get_outline(current_path: str = "./outputs") -> str:
-    """current_path 경로의 outline.md 파일 내용을 읽어 문자열로 반환한다 (없으면 빈 문자열)."""
-    path = Path(current_path) / "outline.md"
-    if not path.exists():
-        return ""
-    return path.read_text(encoding="utf-8")
+def get_outline(current_path: str) -> str:
+    """{current_path}/data/outline.md 내용을 반환 (없으면 기본 안내 문구)."""
+    outline_file = Path(current_path or ".") / "data" / "outline.md"
+    if not outline_file.exists():
+        return "아직 작성된 목차가 없습니다."
+    text = outline_file.read_text(encoding="utf-8").strip()
+    return text if text else "아직 작성된 목차가 없습니다."
 
 
 def save_outline(current_path: str, outline: str) -> str:
-    """current_path 디렉터리에 outline.md 파일로 목차 내용을 저장하고 저장 경로를 반환한다."""
-    dir_path = Path(current_path or "./outputs")
-    dir_path.mkdir(parents=True, exist_ok=True)
-    file_path = dir_path / "outline.md"
-    file_path.write_text(outline or "", encoding="utf-8")
-    return str(file_path)
+    """{current_path}/data/outline.md에 목차 문자열을 저장하고 outline 문자열을 반환한다."""
+    data_dir = Path(current_path or ".") / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    outline_file = data_dir / "outline.md"
+    outline_file.write_text(outline or "", encoding="utf-8")
+    return outline or ""
 
 
 if __name__ == "__main__":
-    p = save_outline("./outputs", "# 테스트 목차\n- 1장 개요")
-    print("saved:", p, "len:", len(get_outline("./outputs")))
+    print(get_outline("."))
