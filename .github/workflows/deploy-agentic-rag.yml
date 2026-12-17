@@ -1,0 +1,84 @@
+name: Deploy Agentic RAG to Cloud Run
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'agentic_rag/**'
+      - '.github/workflows/deploy-agentic-rag.yml'
+  workflow_dispatch:
+
+env:
+  PROJECT_ID: capstone-smartmedi-504910
+  REGION: asia-northeast3
+  SERVICE_NAME: agentic-rag
+  REPO_NAME: cloud-run-source-deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Build and Push Docker Image (agentic_rag)
+        run: |
+          IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.SERVICE_NAME }}:${{ github.sha }}"
+          docker build -t "$IMAGE" ./agentic_rag
+          docker push "$IMAGE"
+
+      - name: Deploy to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE_NAME }}
+          region: ${{ env.REGION }}
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.SERVICE_NAME }}:${{ github.sha }}
+          flags: '--allow-unauthenticated --memory=1Gi --timeout=180'
+          env_vars: |
+            GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
+            GOOGLE_API_KEY=${{ secrets.GEMINI_API_KEY }}
+            GEMINI_MODEL=gemini-2.5-flash
+
+      - name: Verify Deployment (Smoke Test)
+        run: |
+          URL="${{ steps.deploy.outputs.url }}/health"
+          echo "검증 대상 URL: $URL"
+          for i in 1 2 3; do
+            STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" "$URL")
+            echo "시도 $i - HTTP 응답 코드: $STATUS"
+            cat /tmp/health.json || true
+            echo ""
+            if [ "$STATUS" -eq 200 ]; then
+              echo "✅ 배포 검증 성공! 서비스가 정상 응답합니다."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "❌ 배포 검증 실패: HTTP 200 응답을 받지 못했습니다."
+          exit 1
+
+      - name: Register URL to GAS Properties (gas-url-sync)
+        if: ${{ secrets.GAS_WEBHOOK_URL != '' }}
+        run: |
+          SERVICE_URL="${{ steps.deploy.outputs.url }}"
+          echo "GAS 웹훅 동기화 대상 Cloud Run URL: $SERVICE_URL"
+          curl -sS -X POST -L \
+            -H "Content-Type: application/json" \
+            -d '{"serviceName": "agentic-rag", "serviceUrl": "'"$SERVICE_URL"'"}' \
+            "${{ secrets.GAS_WEBHOOK_URL }}" || true
