@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+*.json
+.clasprc.json
+.venv/
+venv/
+chroma_db/
+outputs/
+.DS_Store

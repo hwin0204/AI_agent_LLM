@@ -1,0 +1,88 @@
+name: Deploy Outline Multi-Agent to Cloud Run
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'outline_writer/**'
+      - '.github/workflows/deploy-outline-writer.yml'
+  workflow_dispatch:
+
+env:
+  PROJECT_ID: capstone-smartmedi-504910
+  REGION: asia-northeast3
+  SERVICE_NAME: outline-writer
+  REPO_NAME: cloud-run-source-deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Build and Push Docker Image (outline_writer)
+        run: |
+          IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.SERVICE_NAME }}:${{ github.sha }}"
+          docker build -t "$IMAGE" ./outline_writer
+          docker push "$IMAGE"
+
+      - name: Deploy to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE_NAME }}
+          region: ${{ env.REGION }}
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.SERVICE_NAME }}:${{ github.sha }}
+          flags: '--allow-unauthenticated --memory=1Gi --timeout=180'
+          env_vars: |
+            GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
+            GOOGLE_API_KEY=${{ secrets.GEMINI_API_KEY }}
+            GEMINI_MODEL=gemini-2.5-flash
+
+      - name: Verify Deployment (Smoke Test)
+        run: |
+          URL="${{ steps.deploy.outputs.url }}/health"
+          echo "검증 대상 URL: $URL"
+          for i in 1 2 3; do
+            STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" "$URL")
+            echo "시도 $i - HTTP 응답 코드: $STATUS"
+            cat /tmp/health.json || true
+            echo ""
+            if [ "$STATUS" -eq 200 ]; then
+              echo "✅ 배포 검증 성공!"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "❌ 배포 검증 실패"
+          exit 1
+
+      - name: Register URL to GAS Properties (gas-url-sync)
+        env:
+          GAS_WEBHOOK_URL: ${{ secrets.OUTLINE_GAS_WEBHOOK_URL }}
+        run: |
+          if [ -z "$GAS_WEBHOOK_URL" ]; then
+            echo "OUTLINE_GAS_WEBHOOK_URL not set; skipping."
+            exit 0
+          fi
+          SERVICE_URL="${{ steps.deploy.outputs.url }}"
+          curl -sS -X POST -L \
+            -H "Content-Type: application/json" \
+            -d '{"serviceName": "outline-writer", "serviceUrl": "'"$SERVICE_URL"'"}' \
+            "$GAS_WEBHOOK_URL" || true

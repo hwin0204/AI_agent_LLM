@@ -1,0 +1,13 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+python-dotenv>=1.0.1
+langgraph>=0.2.50
+langchain-core>=0.3.20
+langchain-community>=0.3.0
+langchain-text-splitters>=0.3.2
+langchain-google-genai>=2.0.5
+langchain-chroma>=0.1.4
+chromadb>=0.5.20
+langchain-tavily>=0.1.0
+beautifulsoup4>=4.12.3
