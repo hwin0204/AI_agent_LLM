@@ -74,11 +74,16 @@ jobs:
           exit 1
 
       - name: Register URL to GAS Properties (gas-url-sync)
-        if: ${{ secrets.GAS_WEBHOOK_URL != '' }}
+        env:
+          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
         run: |
+          if [ -z "$GAS_WEBHOOK_URL" ]; then
+            echo "GAS_WEBHOOK_URL secret is not set; skipping GAS sync."
+            exit 0
+          fi
           SERVICE_URL="${{ steps.deploy.outputs.url }}"
           echo "GAS 웹훅 동기화 대상 Cloud Run URL: $SERVICE_URL"
           curl -sS -X POST -L \
             -H "Content-Type: application/json" \
             -d '{"serviceName": "agentic-rag", "serviceUrl": "'"$SERVICE_URL"'"}' \
-            "${{ secrets.GAS_WEBHOOK_URL }}" || true
+            "$GAS_WEBHOOK_URL" || true
